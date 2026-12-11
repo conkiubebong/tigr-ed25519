@@ -1,0 +1,23 @@
+{
+  "name": "tigr-ed25519",
+  "description": "Generate keys, sign messages and verify Ed25519 signatures.",
+  "latest": "v0.1.6",
+  "versions": {
+    "v0.1.6": {
+      "sha256": "fc3f5441de1dad2bdf449b2d3af20676e9b02a8d55b6bb5fe415525717aa1ddb",
+      "url": "https://github.com/conkiubebong/tigr-ed25519/releases/download/v0.1.6/tigr-ed25519-v0.1.6.zip",
+      "dependencies": {
+        "tigr-bytesutil": "v0.1.5"
+      },
+      "date": "2026-12-11"
+    }
+  },
+  "imports": [
+    "ed25519_api",
+    "gf25519_and_points",
+    "sha512"
+  ],
+  "verified_targets": [
+    "windows-x64"
+  ]
+}

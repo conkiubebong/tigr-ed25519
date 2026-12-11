@@ -1,0 +1,251 @@
+# Pure-Tigr Ed25519 public API, mirroring the EXACT API shape of this repo's
+# existing Rust crate (see README.md) which itself mirrors PyNaCl's
+# nacl.signing (SigningKey/VerifyingKey, .sign()/.verify()). Also matches the
+# hex-str convention of the already-wired Rust-backed `ed25519` HIR builtin
+# in the main Tigr compiler (tigr_sema/src/call.rs, ONO-0330): "every
+# key/message/signature is a hex-encoded str". This file depends on
+# sha512.tg and gf25519_and_points.tg, which it imports (see the UPDATE note
+# below).
+#
+# SECURITY NOTE: this is a feasibility/correctness research port, not a
+# hardened implementation. Known gaps vs. a production Ed25519 library:
+#  - no constant-time arithmetic (branches on secret-dependent bits, unlike
+#    TweetNaCl's sel25519/cswap which this port replaced with plain branches
+#    because Tigr Array[T,N] parameters are copied, not passed by reference);
+#  - SigningKey.generate() uses `random.randint`, which is `rand`-crate-backed
+#    (tigr_sema/src/random_mod.rs) but not confirmed to be a CSPRNG -- real
+#    key generation needs a cryptographically secure RNG.
+#
+# CONSOLIDATION (2026-12-02 cross-repo duplication audit): the hex<->bytes
+# codec that used to be hand-rolled here (hex_char_value/hex_to_bytes/
+# bytes_to_hex) was byte-for-byte identical to an independent copy in
+# tigr-zip, and the same algorithm (different code style) as copies in
+# tigr-binformat/tigr-deflate/tigr-minidb. It now comes from the
+# canonical `tigr-bytesutil/hexcodec.tg`.
+#
+# UPDATE (2026-12-02 import hygiene pass): this split file is now the real
+# entry point. It imports sha512.tg and gf25519_and_points.tg from this
+# directory and `hexcodec` from tigr-bytesutil through TIGR_PATH (the
+# same-directory hexcodec.tg copy was deleted - two copies of one module in
+# one program collide, E0907). `import random` was also missing here.
+# `combined_and_verified.tg` is the historical single-file build; the
+# same RFC 8032 checks now run against the split modules in
+# test_ed25519.tg.
+
+import random as ed25519_random
+
+from hexcodec import hex_to_bytes, bytes_to_hex
+from sha512 import sha512
+from gf25519_and_points import point_add, scalarmult, scalarbase, pack_point, unpackneg, point_decompress_ok
+
+def clamp_scalar(d: list[int]) -> list[int]:
+    out: list[int] = []
+    for b in d:
+        out.append(b)
+    out[0] = out[0] & 248
+    out[31] = (out[31] & 127) | 64
+    return out
+
+def concat_bytes(a: list[int], b: list[int]) -> list[int]:
+    out: list[int] = []
+    for x in a:
+        out.append(x)
+    for x in b:
+        out.append(x)
+    return out
+
+def slice_bytes(a: list[int], start: int, end: int) -> list[int]:
+    out: list[int] = []
+    i = start
+    while i < end:
+        out.append(a[i])
+        i = i + 1
+    return out
+
+# -- modL: reduce a 64-"digit" (base-256) accumulator mod the group order L,
+# ported from TweetNaCl's modL (constants are L's little-endian byte digits).
+def group_order_l() -> list[int]:
+    l: list[int] = [0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10]
+    return l
+
+def modL(x_in: list[int]) -> list[int]:
+    x: list[int] = []
+    for v in x_in:
+        x.append(v)
+    l = group_order_l()
+
+    i = 63
+    while i >= 32:
+        carry = 0
+        j = i - 32
+        while j < i - 12:
+            x[j] = x[j] + carry - 16 * x[i] * l[j - (i - 32)]
+            carry = (x[j] + 128) // 256
+            x[j] = x[j] - carry * 256
+            j = j + 1
+        x[j] = x[j] + carry
+        x[i] = 0
+        i = i - 1
+
+    carry = 0
+    j = 0
+    while j < 32:
+        x[j] = x[j] + carry - (x[31] // 16) * l[j]
+        carry = x[j] // 256
+        x[j] = x[j] & 255
+        j = j + 1
+
+    j = 0
+    while j < 32:
+        x[j] = x[j] - carry * l[j]
+        j = j + 1
+
+    r: list[int] = []
+    i = 0
+    while i < 32:
+        r.append(0)
+        i = i + 1
+    i = 0
+    while i < 32:
+        # floor division by 256 is exactly the arithmetic right-shift-by-8
+        # TweetNaCl's modL uses here (two's-complement >>8 == floor(x/256)
+        # for any sign), so this matches `x[i+1] += x[i] >> 8;` verbatim.
+        x[i + 1] = x[i + 1] + (x[i] // 256)
+        r[i] = x[i] & 255
+        i = i + 1
+    return r
+
+def reduce64(r: list[int]) -> list[int]:
+    x: list[int] = []
+    for v in r:
+        x.append(v)
+    return modL(x)
+
+# -- Core sign/verify/keygen, all on hex-encoded str (see module doc above).
+
+def derive_public_key_bytes(seed: list[int]) -> list[int]:
+    d = sha512(seed)
+    a = clamp_scalar(d)
+    p = scalarbase(a)
+    return pack_point(p)
+
+def sign_bytes(seed: list[int], message: list[int]) -> list[int]:
+    d = sha512(seed)
+    a = clamp_scalar(d)
+    prefix = slice_bytes(d, 32, 64)
+    pk = derive_public_key_bytes(seed)
+
+    r_hash_input = concat_bytes(prefix, message)
+    r_hash = sha512(r_hash_input)
+    r_scalar = reduce64(r_hash)
+
+    r_point = scalarbase(r_scalar)
+    r_bytes = pack_point(r_point)
+
+    ra_concat = concat_bytes(r_bytes, pk)
+    h_input = concat_bytes(ra_concat, message)
+    h_hash = sha512(h_input)
+    h_scalar = reduce64(h_hash)
+
+    x: list[int] = []
+    i = 0
+    while i < 64:
+        x.append(0)
+        i = i + 1
+    i = 0
+    while i < 32:
+        x[i] = r_scalar[i]
+        i = i + 1
+    i = 0
+    while i < 32:
+        j = 0
+        while j < 32:
+            x[i + j] = x[i + j] + h_scalar[i] * a[j]
+            j = j + 1
+        i = i + 1
+    s_bytes = modL(x)
+
+    return concat_bytes(r_bytes, s_bytes)
+
+def verify_bytes(pk: list[int], message: list[int], signature: list[int]) -> bool:
+    if len(signature) != 64:
+        return False
+    r_bytes = slice_bytes(signature, 0, 32)
+    s_bytes = slice_bytes(signature, 32, 64)
+
+    if not point_decompress_ok(pk):
+        return False
+    neg_a = unpackneg(pk)
+
+    ra_concat2 = concat_bytes(r_bytes, pk)
+    h_input = concat_bytes(ra_concat2, message)
+    h_hash = sha512(h_input)
+    h_scalar = reduce64(h_hash)
+
+    p1 = scalarmult(neg_a, h_scalar)
+    p2 = scalarbase(s_bytes)
+    p_sum = point_add(p1, p2)
+    t_bytes = pack_point(p_sum)
+
+    i = 0
+    while i < 32:
+        if t_bytes[i] != r_bytes[i]:
+            return False
+        i = i + 1
+    return True
+
+# DEVIATION FROM THE TARGET API SHAPE, FORCED BY A GENUINE COMPILER
+# LIMITATION (not a design choice): the Rust crate's verify() "raises
+# (returns Err) rather than a bool on failure" (README.md, STANDARDS.md
+# section 2.4). This port's field arithmetic needs Array[int,N] (an
+# "owned"/tracked value in Tigr's ownership model) throughout, and the
+# real `tigr` compiler rejects this whole program the moment it also
+# contains a `raise`/`try`: "error[E0390]: 'raise'/'try' in a program
+# that also uses owned values (a 'tracked' value or a class instance) is
+# not supported yet (unwinding drops are planned for G2)". This was
+# reproduced verbatim against the real build; it is not a guess. Until
+# that lands, exception-based control flow and this field-arithmetic
+# code cannot coexist in one Tigr program, so verify() here returns a
+# bool instead. See the accompanying report for the exact repro.
+
+class VerifyingKey:
+    def __init__(self, pk_hex: str):
+        self.pk_hex = pk_hex
+
+    def to_bytes(self) -> str:
+        return self.pk_hex
+
+    def verify(self, message_hex: str, signature_hex: str) -> bool:
+        pk = hex_to_bytes(self.pk_hex)
+        message = hex_to_bytes(message_hex)
+        signature = hex_to_bytes(signature_hex)
+        return verify_bytes(pk, message, signature)
+
+class SigningKey:
+    def __init__(self, seed_hex: str):
+        self.seed_hex = seed_hex
+
+    def to_bytes(self) -> str:
+        return self.seed_hex
+
+    def verifying_key(self) -> VerifyingKey:
+        seed = hex_to_bytes(self.seed_hex)
+        pk = derive_public_key_bytes(seed)
+        return VerifyingKey(bytes_to_hex(pk))
+
+    def sign(self, message_hex: str) -> str:
+        seed = hex_to_bytes(self.seed_hex)
+        message = hex_to_bytes(message_hex)
+        sig = sign_bytes(seed, message)
+        return bytes_to_hex(sig)
+
+def signing_key_from_bytes(seed_hex: str) -> SigningKey:
+    return SigningKey(seed_hex)
+
+def signing_key_generate() -> SigningKey:
+    seed: list[int] = []
+    i = 0
+    while i < 32:
+        seed.append(ed25519_random.randint(0, 255))
+        i = i + 1
+    return SigningKey(bytes_to_hex(seed))

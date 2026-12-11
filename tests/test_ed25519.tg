@@ -1,0 +1,37 @@
+# Ed25519 test against the SPLIT modules (ed25519_api.tg + sha512.tg +
+# gf25519_and_points.tg), added by the 2026-12-02 import hygiene pass. Same
+# RFC 8032 section 7.1 TEST 2 checks, same output, as the historical
+# single-file combined_and_verified.tg. Run from this directory with
+# tigr-bytesutil on TIGR_PATH:
+#
+#   $env:TIGR_PATH = "<new-repos>\tigr-bytesutil"
+#   tigr run test_ed25519.tg
+
+from ed25519_api import SigningKey, VerifyingKey, signing_key_from_bytes, signing_key_generate
+seed_hex = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+expected_pk_hex = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+message_hex = "72"
+expected_sig_hex = "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+
+sk = SigningKey(seed_hex)
+vk = sk.verifying_key()
+pk_hex = vk.to_bytes()
+print("test2 pk match: " + str(pk_hex == expected_pk_hex))
+
+sig_hex = sk.sign(message_hex)
+print("test2 sig match: " + str(sig_hex == expected_sig_hex))
+
+ok1 = vk.verify(message_hex, sig_hex)
+print("test2 verify valid: " + str(ok1))
+
+# round-trip to_bytes/from_bytes and a freshly generated keypair
+sk2 = signing_key_from_bytes(sk.to_bytes())
+print("round-trip seed match: " + str(sk2.to_bytes() == seed_hex))
+
+fresh = signing_key_generate()
+fresh_vk = fresh.verifying_key()
+fresh_sig = fresh.sign("deadbeef")
+fresh_ok = fresh_vk.verify("deadbeef", fresh_sig)
+fresh_bad = fresh_vk.verify("deadbeee", fresh_sig)
+print("fresh keypair sign/verify ok: " + str(fresh_ok))
+print("fresh keypair tamper rejected: " + str(not fresh_bad))

@@ -1,0 +1,395 @@
+# Pure-Tigr Ed25519 (RFC 8032), ported from the public-domain TweetNaCl
+# reference (tweetnacl.cr.yp.to, 20140427) by Bernstein/Lange/Schwabe.
+#
+# Ported, not transliterated: TweetNaCl's `gf` (i64[16]) functions mutate
+# their output parameter in place (C array params are pointers). Tigr's
+# Array[T,N] is a plain VALUE type -- "a parameter that the body writes is
+# a private copy" (docs/type-system-g2.md section 8) -- so every function
+# below is rewritten to return a new array instead of mutating one in
+# place. Points (gf p[4] in the original) are represented as a single flat
+# Array[int, 64] (coords X,Y,Z,T at limb offsets 0,16,32,48) because Tigr's
+# current build does not yet accept a tuple/array of arrays, or an
+# array/tuple as a class field ("nested aggregates ... a tuple/array as a
+# class field": E0390, docs/type-system-g2.md section 8 implementation
+# status) -- a flat array of plain ints has no such restriction.
+#
+# NOTE ON CROSS-FILE IMPORTS (updated 2026-12-02): user-module imports work
+# now. ed25519_api.tg imports this file and sha512.tg directly; the
+# hand-concatenated combined_and_verified.tg is kept only as history.
+#
+# Constant-time behavior (sel25519's XOR-mask swap, crypto_verify_32) is
+# NOT preserved -- this is a feasibility/correctness port, not a
+# security-hardened one; see the accompanying report.
+
+def gf_zero() -> Array[int, 16]:
+    g: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    return g
+
+def gf_one() -> Array[int, 16]:
+    g: Array[int, 16] = [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    return g
+
+def gf_121665() -> Array[int, 16]:
+    g: Array[int, 16] = [0xDB41,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    return g
+
+def gf_D() -> Array[int, 16]:
+    g: Array[int, 16] = [0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070, 0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203]
+    return g
+
+def gf_D2() -> Array[int, 16]:
+    g: Array[int, 16] = [0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0, 0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406]
+    return g
+
+def gf_X() -> Array[int, 16]:
+    g: Array[int, 16] = [0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c, 0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169]
+    return g
+
+def gf_Y() -> Array[int, 16]:
+    g: Array[int, 16] = [0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666]
+    return g
+
+def gf_I() -> Array[int, 16]:
+    g: Array[int, 16] = [0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43, 0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83]
+    return g
+
+def car25519(o: Array[int, 16]) -> Array[int, 16]:
+    r: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    i = 0
+    while i < 16:
+        r[i] = o[i]
+        i = i + 1
+    i = 0
+    while i < 16:
+        r[i] = r[i] + 65536
+        c = r[i] // 65536
+        idx = (i + 1) * (1 if i < 15 else 0)
+        extra = c - 1
+        if i == 15:
+            extra = extra + 37 * (c - 1)
+        r[idx] = r[idx] + extra
+        r[i] = r[i] - (c * 65536)
+        i = i + 1
+    return r
+
+def gf_select(p: Array[int, 16], q: Array[int, 16], b: int) -> Array[int, 16]:
+    # returns q if b == 1 else p (used twice by callers to emulate TweetNaCl's
+    # constant-time sel25519 swap without needing a 2-array return value)
+    if b == 1:
+        return q
+    return p
+
+def gf_add(a: Array[int, 16], b: Array[int, 16]) -> Array[int, 16]:
+    o: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    i = 0
+    while i < 16:
+        o[i] = a[i] + b[i]
+        i = i + 1
+    return o
+
+def gf_sub(a: Array[int, 16], b: Array[int, 16]) -> Array[int, 16]:
+    o: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    i = 0
+    while i < 16:
+        o[i] = a[i] - b[i]
+        i = i + 1
+    return o
+
+def gf_mul(a: Array[int, 16], b: Array[int, 16]) -> Array[int, 16]:
+    t: Array[int, 31] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    i = 0
+    while i < 16:
+        j = 0
+        while j < 16:
+            t[i + j] = t[i + j] + a[i] * b[j]
+            j = j + 1
+        i = i + 1
+    i = 0
+    while i < 15:
+        t[i] = t[i] + 38 * t[i + 16]
+        i = i + 1
+    o: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    i = 0
+    while i < 16:
+        o[i] = t[i]
+        i = i + 1
+    o = car25519(o)
+    o = car25519(o)
+    return o
+
+def gf_sq(a: Array[int, 16]) -> Array[int, 16]:
+    return gf_mul(a, a)
+
+def inv25519(i: Array[int, 16]) -> Array[int, 16]:
+    c: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    k = 0
+    while k < 16:
+        c[k] = i[k]
+        k = k + 1
+    a = 253
+    while a >= 0:
+        c = gf_sq(c)
+        if a != 2 and a != 4:
+            c = gf_mul(c, i)
+        a = a - 1
+    return c
+
+def pow2523(i: Array[int, 16]) -> Array[int, 16]:
+    c: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    k = 0
+    while k < 16:
+        c[k] = i[k]
+        k = k + 1
+    a = 250
+    while a >= 0:
+        c = gf_sq(c)
+        if a != 1:
+            c = gf_mul(c, i)
+        a = a - 1
+    return c
+
+def pack25519(n: Array[int, 16]) -> list[int]:
+    t: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    i = 0
+    while i < 16:
+        t[i] = n[i]
+        i = i + 1
+    t = car25519(t)
+    t = car25519(t)
+    t = car25519(t)
+    jj = 0
+    while jj < 2:
+        m: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+        m[0] = t[0] - 0xffed
+        i = 1
+        while i < 15:
+            m[i] = t[i] - 0xffff - ((m[i - 1] // 65536) & 1)
+            m[i - 1] = m[i - 1] & 0xffff
+            i = i + 1
+        m[15] = t[15] - 0x7fff - ((m[14] // 65536) & 1)
+        b = (m[15] // 65536) & 1
+        m[14] = m[14] & 0xffff
+        t = gf_select(t, m, 1 - b)
+        jj = jj + 1
+    out: list[int] = []
+    i = 0
+    while i < 16:
+        out.append(t[i] & 0xff)
+        out.append((t[i] // 256) & 0xff)
+        i = i + 1
+    return out
+
+def unpack25519(n: list[int]) -> Array[int, 16]:
+    o: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    i = 0
+    while i < 16:
+        o[i] = n[2 * i] + (n[2 * i + 1] * 256)
+        i = i + 1
+    o[15] = o[15] & 0x7fff
+    return o
+
+def neq25519(a: Array[int, 16], b: Array[int, 16]) -> bool:
+    ca = pack25519(a)
+    cb = pack25519(b)
+    i = 0
+    while i < 32:
+        if ca[i] != cb[i]:
+            return True
+        i = i + 1
+    return False
+
+def par25519(a: Array[int, 16]) -> int:
+    d = pack25519(a)
+    return d[0] & 1
+
+# ---------------------------------------------------------------------------
+# Extended-coordinate Edwards points, flattened: Array[int,64] = X(16) ++
+# Y(16) ++ Z(16) ++ T(16).
+# ---------------------------------------------------------------------------
+
+def point_get(p: Array[int, 64], coord: int) -> Array[int, 16]:
+    g: Array[int, 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    base = coord * 16
+    j = 0
+    while j < 16:
+        g[j] = p[base + j]
+        j = j + 1
+    return g
+
+def point_make(x: Array[int, 16], y: Array[int, 16], z: Array[int, 16], t: Array[int, 16]) -> Array[int, 64]:
+    p: Array[int, 64] = [
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    ]
+    j = 0
+    while j < 16:
+        p[j] = x[j]
+        p[16 + j] = y[j]
+        p[32 + j] = z[j]
+        p[48 + j] = t[j]
+        j = j + 1
+    return p
+
+def point_select(p: Array[int, 64], q: Array[int, 64], b: int) -> Array[int, 64]:
+    if b == 1:
+        return q
+    return p
+
+def point_add(p: Array[int, 64], q: Array[int, 64]) -> Array[int, 64]:
+    p0 = point_get(p, 0)
+    p1 = point_get(p, 1)
+    p2 = point_get(p, 2)
+    p3 = point_get(p, 3)
+    q0 = point_get(q, 0)
+    q1 = point_get(q, 1)
+    q2 = point_get(q, 2)
+    q3 = point_get(q, 3)
+
+    a = gf_sub(p1, p0)
+    t = gf_sub(q1, q0)
+    a = gf_mul(a, t)
+    b = gf_add(p0, p1)
+    t = gf_add(q0, q1)
+    b = gf_mul(b, t)
+    c = gf_mul(p3, q3)
+    d2_const = gf_D2()
+    c = gf_mul(c, d2_const)
+    d = gf_mul(p2, q2)
+    d = gf_add(d, d)
+    e = gf_sub(b, a)
+    f = gf_sub(d, c)
+    g = gf_add(d, c)
+    h = gf_add(b, a)
+
+    out_x = gf_mul(e, f)
+    out_y = gf_mul(h, g)
+    out_z = gf_mul(g, f)
+    out_t = gf_mul(e, h)
+    return point_make(out_x, out_y, out_z, out_t)
+
+def scalarmult(q: Array[int, 64], s: list[int]) -> Array[int, 64]:
+    z0 = gf_zero()
+    o1 = gf_one()
+    o2 = gf_one()
+    z1 = gf_zero()
+    p = point_make(z0, o1, o2, z1)
+    i = 255
+    while i >= 0:
+        byte_idx = i // 8
+        bit_idx = i % 8
+        bit = (s[byte_idx] // pow2_table(bit_idx)) & 1
+        new_p = point_select(p, q, bit)
+        new_q = point_select(q, p, bit)
+        added = point_add(new_q, new_p)
+        doubled = point_add(new_p, new_p)
+        p = point_select(doubled, added, bit)
+        q = point_select(added, doubled, bit)
+        i = i - 1
+    return p
+
+def pow2_table(n: int) -> int:
+    v = 1
+    k = 0
+    while k < n:
+        v = v * 2
+        k = k + 1
+    return v
+
+def scalarbase(s: list[int]) -> Array[int, 64]:
+    bx = gf_X()
+    by = gf_Y()
+    bo = gf_one()
+    bx2 = gf_X()
+    by2 = gf_Y()
+    bt = gf_mul(bx2, by2)
+    q = point_make(bx, by, bo, bt)
+    return scalarmult(q, s)
+
+def pack_point(p: Array[int, 64]) -> list[int]:
+    pz = point_get(p, 2)
+    zi = inv25519(pz)
+    px = point_get(p, 0)
+    tx = gf_mul(px, zi)
+    py = point_get(p, 1)
+    ty = gf_mul(py, zi)
+    r = pack25519(ty)
+    r[31] = r[31] ^ (par25519(tx) * 128)
+    return r
+
+def unpackneg(p: list[int]) -> Array[int, 64]:
+    r2 = gf_one()
+    r1 = unpack25519(p)
+    num = gf_sq(r1)
+    d_const = gf_D()
+    den = gf_mul(num, d_const)
+    num = gf_sub(num, r2)
+    den = gf_add(r2, den)
+
+    den2 = gf_sq(den)
+    den4 = gf_sq(den2)
+    den6 = gf_mul(den4, den2)
+    t = gf_mul(den6, num)
+    t = gf_mul(t, den)
+
+    t = pow2523(t)
+    t = gf_mul(t, num)
+    t = gf_mul(t, den)
+    t = gf_mul(t, den)
+    r0 = gf_mul(t, den)
+
+    chk = gf_sq(r0)
+    chk = gf_mul(chk, den)
+    if neq25519(chk, num):
+        i_const = gf_I()
+        r0 = gf_mul(r0, i_const)
+
+    chk = gf_sq(r0)
+    chk = gf_mul(chk, den)
+    # NOTE: a genuinely malformed public key would fail this second check in
+    # the original (returns -1 / "invalid point"). This port does not thread
+    # an error out of unpackneg (see the no-tuple-of-arrays note above); the
+    # caller (verify()) re-derives this same check itself before trusting the
+    # point, so a bad key is still rejected -- just not inside this function.
+
+    sign_bit = (p[31] // 128) & 1
+    if par25519(r0) == sign_bit:
+        zero_const = gf_zero()
+        r0 = gf_sub(zero_const, r0)
+
+    r3 = gf_mul(r0, r1)
+    return point_make(r0, r1, r2, r3)
+
+def point_decompress_ok(p: list[int]) -> bool:
+    r2 = gf_one()
+    r1 = unpack25519(p)
+    num = gf_sq(r1)
+    d_const = gf_D()
+    den = gf_mul(num, d_const)
+    num = gf_sub(num, r2)
+    den = gf_add(r2, den)
+
+    den2 = gf_sq(den)
+    den4 = gf_sq(den2)
+    den6 = gf_mul(den4, den2)
+    t = gf_mul(den6, num)
+    t = gf_mul(t, den)
+
+    t = pow2523(t)
+    t = gf_mul(t, num)
+    t = gf_mul(t, den)
+    t = gf_mul(t, den)
+    r0 = gf_mul(t, den)
+
+    chk = gf_sq(r0)
+    chk = gf_mul(chk, den)
+    if neq25519(chk, num):
+        i_const = gf_I()
+        r0 = gf_mul(r0, i_const)
+
+    chk = gf_sq(r0)
+    chk = gf_mul(chk, den)
+    if neq25519(chk, num):
+        return False
+    return True
