@@ -35,8 +35,8 @@
 import random as ed25519_random
 
 from hexcodec import hex_to_bytes, bytes_to_hex
-from sha512 import sha512
-from gf25519_and_points import point_add, scalarmult, scalarbase, pack_point, unpackneg, point_decompress_ok
+from ed25519.ed25519_impl.hash.sha512 import sha512
+from ed25519.ed25519_impl.curve.points import point_add, scalarmult, scalarbase, pack_point, unpackneg, point_decompress_ok
 
 def clamp_scalar(d: list[int]) -> list[int]:
     out: list[int] = []

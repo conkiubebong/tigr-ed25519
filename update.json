@@ -21,9 +21,7 @@
     }
   },
   "imports": [
-    "ed25519_api",
-    "gf25519_and_points",
-    "sha512"
+    "ed25519"
   ],
   "verified_targets": [
     "windows-x64"

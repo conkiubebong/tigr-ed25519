@@ -1,3 +1,0 @@
-# Compatibility entry for the public import sha512.
-from ed25519_impl.hash.sha512 import be_bytes_to_u64, big_sigma0, big_sigma1, ch, maj, sha512, sha512_h0, sha512_k, sha512_pad, sha512_rotr, small_sigma0, small_sigma1
-from ed25519_impl.hash.sha512 import u64_to_be_bytes

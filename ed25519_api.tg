@@ -1,7 +1,0 @@
-# Compatibility entry for the public import ed25519_api.
-import random as ed25519_random
-from hexcodec import hex_to_bytes, bytes_to_hex
-from sha512 import sha512
-from gf25519_and_points import point_add, scalarmult, scalarbase, pack_point, unpackneg, point_decompress_ok
-from ed25519_impl.signatures import SigningKey, VerifyingKey, clamp_scalar, concat_bytes, derive_public_key_bytes, group_order_l, modL, reduce64, sign_bytes, signing_key_from_bytes, signing_key_generate, slice_bytes
-from ed25519_impl.signatures import verify_bytes
