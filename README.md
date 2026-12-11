@@ -37,14 +37,14 @@ assert key.verifying_key().verify("72", sig)
 
 This seed is a public test vector. Supply a private 32-byte seed from a trusted cryptographic random source for real keys. `signing_key_generate()` uses Tigr `random.randint`, so use it for tests. Signing and verification expect complete even-length lowercase hex for the key, message and signature.
 
-The source tree keeps public entry files in `ed25519_impl/exports/`. The release ZIP exposes the names listed above directly.
+The source tree keeps public entry files in ``. The release ZIP exposes the names listed above directly.
 
 ## Test
 
 From this repository, check out any dependency repos beside it and run the release-profile test.
 
 ```sh
-daomai build tests/test_ed25519.tg --path . --path ed25519_impl/exports --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --release -o module-test
+daomai build tests/test_ed25519.tg --path . --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --release -o module-test
 ./module-test
 ```
 

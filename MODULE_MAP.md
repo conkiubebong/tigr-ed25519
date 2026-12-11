@@ -20,9 +20,9 @@ Use a trusted 32-byte seed for real signing keys. The hex API accepts complete e
 
 - `ed25519_impl/signatures.tg`
 - `ed25519_impl/curve/points.tg`
-- `ed25519_impl/exports/ed25519_api.tg`
-- `ed25519_impl/exports/gf25519_and_points.tg`
-- `ed25519_impl/exports/sha512.tg`
+- `ed25519_api.tg`
+- `gf25519_and_points.tg`
+- `sha512.tg`
 - `ed25519_impl/hash/sha512.tg`
 
 ## Public API
@@ -88,13 +88,13 @@ Use a trusted 32-byte seed for real signing keys. The hex API accepts complete e
 
 ## Dependencies
 
-- `ed25519_impl/exports/ed25519_api.tg` → `ed25519_impl.signatures`
-- `ed25519_impl/exports/ed25519_api.tg` → `gf25519_and_points`
-- `ed25519_impl/exports/ed25519_api.tg` → `hexcodec`
-- `ed25519_impl/exports/ed25519_api.tg` → `random`
-- `ed25519_impl/exports/ed25519_api.tg` → `sha512`
-- `ed25519_impl/exports/gf25519_and_points.tg` → `ed25519_impl.curve.points`
-- `ed25519_impl/exports/sha512.tg` → `ed25519_impl.hash.sha512`
+- `ed25519_api.tg` → `ed25519_impl.signatures`
+- `ed25519_api.tg` → `gf25519_and_points`
+- `ed25519_api.tg` → `hexcodec`
+- `ed25519_api.tg` → `random`
+- `ed25519_api.tg` → `sha512`
+- `gf25519_and_points.tg` → `ed25519_impl.curve.points`
+- `sha512.tg` → `ed25519_impl.hash.sha512`
 - `ed25519_impl/signatures.tg` → `gf25519_and_points`
 - `ed25519_impl/signatures.tg` → `hexcodec`
 - `ed25519_impl/signatures.tg` → `random`
