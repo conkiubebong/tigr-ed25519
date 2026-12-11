@@ -167,11 +167,28 @@ def sign_bytes(seed: list[int], message: list[int]) -> list[int]:
 
     return concat_bytes(r_bytes, s_bytes)
 
+# True when the 32-byte little-endian scalar is canonical, that is S < L
+# (RFC 8032 section 5.1.7). The values are public, so branching is fine.
+def scalar_is_canonical(s: list[int]) -> bool:
+    l = group_order_l()
+    i = 31
+    while i >= 0:
+        if s[i] < l[i]:
+            return True
+        if s[i] > l[i]:
+            return False
+        i = i - 1
+    return False
+
 def verify_bytes(pk: list[int], message: list[int], signature: list[int]) -> bool:
     if len(signature) != 64:
         return False
+    if len(pk) != 32:
+        return False
     r_bytes = slice_bytes(signature, 0, 32)
     s_bytes = slice_bytes(signature, 32, 64)
+    if not scalar_is_canonical(s_bytes):
+        return False
 
     if not point_decompress_ok(pk):
         return False

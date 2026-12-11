@@ -50,6 +50,12 @@ daomai build tests/test_ed25519.tg --path . --path ed25519_impl/exports --path .
 
 On Windows use `module-test.exe` for the output and executable. Verified native hosts: windows-x64.
 
+## Security notes
+
+- `verify_bytes` rejects a signature whose scalar `S` is not canonical (`S >= L`), as RFC 8032 section 5.1.7 and `ed25519-dalek` do. Releases before v0.1.7 accepted `S + L`, which made every signature malleable. Upgrade if you rely on signatures being unique, for example as identifiers.
+- It also rejects a public key that is not 32 bytes long.
+- Signing is not constant time (secret-dependent branches and table indexes). Do not use it where a local attacker can time it.
+
 ## Metadata and license
 
 [update.json](update.json) records the release ZIP, SHA-256, public imports and dependencies.

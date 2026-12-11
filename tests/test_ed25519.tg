@@ -35,3 +35,27 @@ fresh_ok = fresh_vk.verify("deadbeef", fresh_sig)
 fresh_bad = fresh_vk.verify("deadbeee", fresh_sig)
 print("fresh keypair sign/verify ok: " + str(fresh_ok))
 print("fresh keypair tamper rejected: " + str(not fresh_bad))
+
+# Malleability: S + L is the same group element but non-canonical (S >= L).
+# RFC 8032 section 5.1.7 and ed25519-dalek reject it.
+from ed25519_api import verify_bytes, sign_bytes, group_order_l, hex_to_bytes, slice_bytes, concat_bytes
+seed_b = hex_to_bytes(seed_hex)
+pk_b = hex_to_bytes(expected_pk_hex)
+msg_b = hex_to_bytes(message_hex)
+sig_b = hex_to_bytes(expected_sig_hex)
+print("canonical accepted: " + str(verify_bytes(pk_b, msg_b, sig_b)))
+l_b = group_order_l()
+s_b = slice_bytes(sig_b, 32, 64)
+carry = 0
+s_plus_l: list[int] = []
+k = 0
+while k < 32:
+    t = s_b[k] + l_b[k] + carry
+    s_plus_l.append(t & 255)
+    carry = t // 256
+    k = k + 1
+# S < L so S + L < 2^253 + ... fits in 32 bytes (carry == 0)
+mall = concat_bytes(slice_bytes(sig_b, 0, 32), s_plus_l)
+print("malleated S+L rejected: " + str(not verify_bytes(pk_b, msg_b, mall)))
+print("S == L rejected: " + str(not verify_bytes(pk_b, msg_b, concat_bytes(slice_bytes(sig_b, 0, 32), l_b))))
+print("short signature rejected: " + str(not verify_bytes(pk_b, msg_b, slice_bytes(sig_b, 0, 63))))
