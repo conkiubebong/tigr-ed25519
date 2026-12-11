@@ -7,7 +7,9 @@
 # rfc-editor.org during implementation; not from memory alone).
 
 def sha512_rotr(x: u64, n: int) -> u64:
-    return x.rotate_right(n)
+    # x.rotate_right(n) is rejected by the DaoMai 0.2.4 Linux back end (u64 rotate
+    # is outside its SSA pipeline coverage); this form builds and runs on both targets.
+    return x.wrapping_shr(n) | x.wrapping_shl(64 - n)
 
 def big_sigma0(x: u64) -> u64:
     return sha512_rotr(x, 28) ^ sha512_rotr(x, 34) ^ sha512_rotr(x, 39)
