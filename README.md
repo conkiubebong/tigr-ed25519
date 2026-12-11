@@ -2,6 +2,18 @@
 
 Generate keys, sign messages and verify Ed25519 signatures.
 
+## Capabilities
+
+Install with `daomai install tigr-ed25519`. Imports: `ed25519_api`, `gf25519_and_points`, `sha512`. Dependencies: `tigr-bytesutil`. Verified targets: Windows x64, native release build. See the [install commands and example](#import).
+
+| Task | Public API | Source owner |
+| --- | --- | --- |
+| Derive a verification key, sign a message and verify an Ed25519 signature | `signing_key_from_bytes`, `SigningKey.sign`, `SigningKey.verifying_key`, `VerifyingKey.verify` | `ed25519_impl/signatures.tg` |
+| Derive keys, sign and verify using byte lists | `derive_public_key_bytes`, `sign_bytes`, `verify_bytes` | `ed25519_impl/signatures.tg` |
+| Compute SHA-512 hashes | `sha512` | `ed25519_impl/hash/sha512.tg` |
+
+Use a trusted 32-byte seed for real signing keys. The hex API accepts complete even-length lowercase hex. `signing_key_generate` is for tests.
+
 ## Install
 
 Run from the consumer project's directory.
