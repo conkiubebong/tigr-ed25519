@@ -1,2 +1,0 @@
-"""tigr-ed25519: Pure-Tigr Ed25519 signatures."""
-from ed25519.ed25519_impl.signatures import *

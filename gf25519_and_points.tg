@@ -1,0 +1,4 @@
+# Compatibility entry for the public import gf25519_and_points.
+from ed25519_impl.curve.points import car25519, gf_121665, gf_D, gf_D2, gf_I, gf_X, gf_Y, gf_add, gf_mul, gf_one, gf_select, gf_sq
+from ed25519_impl.curve.points import gf_sub, gf_zero, inv25519, neq25519, pack25519, pack_point, par25519, point_add, point_decompress_ok, point_get, point_make, point_select
+from ed25519_impl.curve.points import pow2523, pow2_table, scalarbase, scalarmult, unpack25519, unpackneg
